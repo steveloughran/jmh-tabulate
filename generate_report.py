@@ -37,6 +37,7 @@ class BenchmarkResult:
     primary_metric: Dict
     secondary_metrics: Dict
     params: Dict
+    raw_data: List[List[float]]  # Raw measurement iteration data for violin plots
     
     @property
     def score(self) -> float:
@@ -57,6 +58,14 @@ class BenchmarkResult:
     def score_confidence(self) -> List[float]:
         """Get the primary metric score confidence interval."""
         return self.primary_metric.get('scoreConfidence', [])
+    
+    @property
+    def all_samples(self) -> List[float]:
+        """Get all measurement iteration samples as a flat list."""
+        all_samples = []
+        for fork_data in self.raw_data:
+            all_samples.extend(fork_data)
+        return all_samples
 
 
 def parse_jmh_json(file_path: Path) -> List[BenchmarkResult]:
@@ -91,6 +100,13 @@ def parse_jmh_json(file_path: Path) -> List[BenchmarkResult]:
             secondary_metrics = item.get('secondaryMetrics', {})
             params = item.get('params', {})
             
+            # Extract raw measurement data for violin plots
+            raw_data = primary_metric.get('rawData', [])
+            # rawData is typically a list of lists, where each inner list contains
+            # the measurement iteration results for one fork
+            if not isinstance(raw_data, list):
+                raw_data = []
+            
             result = BenchmarkResult(
                 benchmark=benchmark,
                 mode=mode,
@@ -107,7 +123,8 @@ def parse_jmh_json(file_path: Path) -> List[BenchmarkResult]:
                 measurement_time=measurement_time,
                 primary_metric=primary_metric,
                 secondary_metrics=secondary_metrics,
-                params=params
+                params=params,
+                raw_data=raw_data
             )
             results.append(result)
         
@@ -393,6 +410,11 @@ def aggregate_benchmark_results(results: List[BenchmarkResult]) -> BenchmarkResu
                 'scoreUnit': metric_values[0].get('scoreUnit', '')
             }
     
+    # Combine raw data from all results for violin plots
+    combined_raw_data = []
+    for result in results:
+        combined_raw_data.extend(result.raw_data)
+    
     # Create the aggregated result
     aggregated_result = BenchmarkResult(
         benchmark=base_result.benchmark,
@@ -410,7 +432,8 @@ def aggregate_benchmark_results(results: List[BenchmarkResult]) -> BenchmarkResu
         measurement_time=base_result.measurement_time,
         primary_metric=aggregated_primary_metric,
         secondary_metrics=aggregated_secondary_metrics,
-        params=base_result.params
+        params=base_result.params,
+        raw_data=combined_raw_data
     )
     
     print(f"Aggregated {len(results)} results for {base_result.benchmark} with params {base_result.params}")
@@ -505,7 +528,9 @@ def create_comparison_data(baseline_results: Dict[str, List[BenchmarkResult]],
                 'measurement_time': baseline.measurement_time,
                 'score_confidence': baseline.score_confidence,
                 'secondary_metrics': baseline.secondary_metrics,
-                'params': baseline.params
+                'params': baseline.params,
+                'raw_data': baseline.raw_data,
+                'all_samples': baseline.all_samples
             },
             'treatment_details': {
                 'jvm': treatment.jvm,
@@ -520,7 +545,9 @@ def create_comparison_data(baseline_results: Dict[str, List[BenchmarkResult]],
                 'measurement_time': treatment.measurement_time,
                 'score_confidence': treatment.score_confidence,
                 'secondary_metrics': treatment.secondary_metrics,
-                'params': treatment.params
+                'params': treatment.params,
+                'raw_data': treatment.raw_data,
+                'all_samples': treatment.all_samples
             }
         }
         
@@ -1612,9 +1639,292 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
                     ` : ''}
                 </div>
                 ` : ''}
+                
+                ${(data.baseline_details.all_samples && data.baseline_details.all_samples.length > 0) || 
+                  (data.treatment_details.all_samples && data.treatment_details.all_samples.length > 0) ? `
+                <div class="detail-section" style="margin-top: 20px;">
+                    <h3>📊 Iteration Results Distribution</h3>
+                    <p style="color: #6c757d; font-size: 14px; margin-bottom: 15px;">
+                        Violin plots showing the distribution of measurement iteration results. This helps visualize 
+                        the variability and shape of the performance distributions.
+                    </p>
+                    <div id="violinPlotContainer" style="text-align: center; background-color: white; border: 1px solid #dee2e6; border-radius: 8px; padding: 20px;">
+                        <!-- Violin plot will be generated here -->
+                    </div>
+                </div>
+                ` : ''}
             `;
             
+            // Generate violin plot if raw data is available
+            setTimeout(() => {
+                generateViolinPlot(data);
+            }, 100);
+            
             modal.style.display = 'block';
+        }
+        
+        function generateViolinPlot(data) {
+            const container = document.getElementById('violinPlotContainer');
+            if (!container) return;
+            
+            const baselineSamples = data.baseline_details.all_samples || [];
+            const treatmentSamples = data.treatment_details.all_samples || [];
+            
+            if (baselineSamples.length === 0 && treatmentSamples.length === 0) {
+                container.innerHTML = '<p style="color: #6c757d;">No raw iteration data available for violin plot visualization.</p>';
+                return;
+            }
+            
+            // Calculate violin plot data
+            function calculateKernelDensity(samples, bandwidth) {
+                if (samples.length === 0) return [];
+                
+                const min = Math.min(...samples);
+                const max = Math.max(...samples);
+                const range = max - min;
+                const step = range / 100;
+                const points = [];
+                
+                for (let x = min - range * 0.1; x <= max + range * 0.1; x += step) {
+                    let density = 0;
+                    for (const sample of samples) {
+                        const diff = (x - sample) / bandwidth;
+                        density += Math.exp(-0.5 * diff * diff);
+                    }
+                    density /= (samples.length * bandwidth * Math.sqrt(2 * Math.PI));
+                    points.push({x: x, density: density});
+                }
+                return points;
+            }
+            
+            // Calculate bandwidth using Silverman's rule of thumb
+            function calculateBandwidth(samples) {
+                if (samples.length === 0) return 1;
+                const std = Math.sqrt(samples.reduce((sum, x) => sum + Math.pow(x - samples.reduce((a, b) => a + b, 0) / samples.length, 2), 0) / samples.length);
+                return 1.06 * std * Math.pow(samples.length, -1/5);
+            }
+            
+            const baselineBandwidth = calculateBandwidth(baselineSamples);
+            const treatmentBandwidth = calculateBandwidth(treatmentSamples);
+            
+            const baselineKDE = calculateKernelDensity(baselineSamples, baselineBandwidth);
+            const treatmentKDE = calculateKernelDensity(treatmentSamples, treatmentBandwidth);
+            
+            // Chart dimensions
+            const width = 500;
+            const height = 300;
+            const margin = {top: 20, right: 20, bottom: 60, left: 60};
+            const chartWidth = width - margin.left - margin.right;
+            const chartHeight = height - margin.top - margin.bottom;
+            
+            // Calculate scales
+            const allSamples = [...baselineSamples, ...treatmentSamples];
+            const minValue = Math.min(...allSamples);
+            const maxValue = Math.max(...allSamples);
+            const valueRange = maxValue - minValue;
+            
+            const maxDensity = Math.max(
+                ...baselineKDE.map(d => d.density),
+                ...treatmentKDE.map(d => d.density)
+            );
+            
+            const yScale = chartHeight / (valueRange * 1.2);
+            const densityScale = Math.min((chartWidth * 0.25) / maxDensity, chartWidth * 0.15);  // Limit violin width to prevent margin overflow
+            
+            // Create SVG
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.setAttribute('width', width);
+            svg.setAttribute('height', height);
+            svg.style.backgroundColor = 'white';
+            
+            // Draw background
+            const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+            bg.setAttribute('width', width);
+            bg.setAttribute('height', height);
+            bg.setAttribute('fill', 'white');
+            svg.appendChild(bg);
+            
+            // Calculate violin centers - spread them further apart to prevent overlap
+            const baselineCenter = margin.left + chartWidth * 0.2;
+            const treatmentCenter = margin.left + chartWidth * 0.8;
+            
+            // Draw violin shapes
+            function drawViolin(kde, samples, centerX, color, label) {
+                if (samples.length === 0) return;
+                
+                // Calculate violin path
+                let pathData = `M ${centerX} ${margin.top + chartHeight}`;
+                
+                // Right side of violin (positive density)
+                kde.forEach(point => {
+                    const y = margin.top + chartHeight - (point.x - minValue + valueRange * 0.1) * yScale;
+                    const x = centerX + point.density * densityScale;
+                    pathData += ` L ${x} ${y}`;
+                });
+                
+                // Top curve
+                pathData += ` L ${centerX} ${margin.top}`;
+                
+                // Left side of violin (negative density)
+                kde.slice().reverse().forEach(point => {
+                    const y = margin.top + chartHeight - (point.x - minValue + valueRange * 0.1) * yScale;
+                    const x = centerX - point.density * densityScale;
+                    pathData += ` L ${x} ${y}`;
+                });
+                
+                pathData += ' Z';
+                
+                // Draw violin shape
+                const violinPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                violinPath.setAttribute('d', pathData);
+                violinPath.setAttribute('fill', color);
+                violinPath.setAttribute('fill-opacity', '0.6');
+                violinPath.setAttribute('stroke', color);
+                violinPath.setAttribute('stroke-width', '1.5');
+                svg.appendChild(violinPath);
+                
+                // Draw median line
+                const median = samples.slice().sort((a, b) => a - b)[Math.floor(samples.length / 2)];
+                const medianY = margin.top + chartHeight - (median - minValue + valueRange * 0.1) * yScale;
+                
+                const medianLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                medianLine.setAttribute('x1', centerX - 15);
+                medianLine.setAttribute('y1', medianY);
+                medianLine.setAttribute('x2', centerX + 15);
+                medianLine.setAttribute('y2', medianY);
+                medianLine.setAttribute('stroke', '#2c3e50');
+                medianLine.setAttribute('stroke-width', '2');
+                svg.appendChild(medianLine);
+                
+                // Draw sample dots (if not too many)
+                if (samples.length <= 100) {
+                    samples.forEach((sample, i) => {
+                        const y = margin.top + chartHeight - (sample - minValue + valueRange * 0.1) * yScale;
+                        const jitter = (Math.random() - 0.5) * 20; // Add some horizontal jitter
+                        const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                        dot.setAttribute('cx', centerX + jitter);
+                        dot.setAttribute('cy', y);
+                        dot.setAttribute('r', '2');
+                        dot.setAttribute('fill', color);
+                        dot.setAttribute('fill-opacity', '0.4');
+                        svg.appendChild(dot);
+                    });
+                }
+                
+                // Label
+                const labelText = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+                labelText.setAttribute('x', centerX);
+                labelText.setAttribute('y', height - 10);
+                labelText.setAttribute('text-anchor', 'middle');
+                labelText.setAttribute('font-size', '12');
+                labelText.setAttribute('font-weight', 'bold');
+                labelText.setAttribute('fill', color);
+                labelText.textContent = `${label} (n=${samples.length})`;
+                svg.appendChild(labelText);
+            }
+            
+            // Draw Y-axis
+            const yAxis = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+            yAxis.setAttribute('x1', margin.left);
+            yAxis.setAttribute('y1', margin.top);
+            yAxis.setAttribute('x2', margin.left);
+            yAxis.setAttribute('y2', margin.top + chartHeight);
+            yAxis.setAttribute('stroke', '#333');
+            yAxis.setAttribute('stroke-width', '1');
+            svg.appendChild(yAxis);
+            
+            // Draw Y-axis ticks and labels
+            const numTicks = 5;
+            for (let i = 0; i <= numTicks; i++) {
+                const value = minValue + (valueRange * i / numTicks);
+                const y = margin.top + chartHeight - (value - minValue + valueRange * 0.1) * yScale;
+                
+                // Tick line
+                const tick = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                tick.setAttribute('x1', margin.left - 5);
+                tick.setAttribute('y1', y);
+                tick.setAttribute('x2', margin.left);
+                tick.setAttribute('y2', y);
+                tick.setAttribute('stroke', '#333');
+                svg.appendChild(tick);
+                
+                // Label
+                const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+                label.setAttribute('x', margin.left - 10);
+                label.setAttribute('y', y + 4);
+                label.setAttribute('text-anchor', 'end');
+                label.setAttribute('font-size', '10');
+                label.setAttribute('fill', '#666');
+                label.textContent = value.toFixed(2);
+                svg.appendChild(label);
+                
+                // Grid line
+                const grid = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                grid.setAttribute('x1', margin.left);
+                grid.setAttribute('y1', y);
+                grid.setAttribute('x2', margin.left + chartWidth);
+                grid.setAttribute('y2', y);
+                grid.setAttribute('stroke', '#eee');
+                grid.setAttribute('stroke-width', '0.5');
+                svg.appendChild(grid);
+            }
+            
+            // Draw violins
+            if (baselineSamples.length > 0) {
+                drawViolin(baselineKDE, baselineSamples, baselineCenter, '#4a90e2', 'Baseline');
+            }
+            if (treatmentSamples.length > 0) {
+                drawViolin(treatmentKDE, treatmentSamples, treatmentCenter, '#f5a623', 'Treatment');
+            }
+            
+            // Y-axis title - position further left to avoid overlap with axis labels
+            const yTitle = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+            yTitle.setAttribute('x', 15);
+            yTitle.setAttribute('y', height / 2);
+            yTitle.setAttribute('text-anchor', 'middle');
+            yTitle.setAttribute('font-size', '11');
+            yTitle.setAttribute('fill', '#333');
+            yTitle.setAttribute('transform', `rotate(-90, 15, ${height / 2})`);
+            yTitle.textContent = `Performance (${data.unit})`;
+            svg.appendChild(yTitle);
+            
+            // Title
+            const title = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+            title.setAttribute('x', width / 2);
+            title.setAttribute('y', 15);
+            title.setAttribute('text-anchor', 'middle');
+            title.setAttribute('font-size', '14');
+            title.setAttribute('font-weight', 'bold');
+            title.setAttribute('fill', '#333');
+            title.textContent = 'Distribution of Iteration Results';
+            svg.appendChild(title);
+            
+            // Clear container and add SVG
+            container.innerHTML = '';
+            container.appendChild(svg);
+            
+            // Add summary statistics
+            const stats = document.createElement('div');
+            stats.style.marginTop = '10px';
+            stats.style.fontSize = '12px';
+            stats.style.color = '#666';
+            stats.innerHTML = `
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 10px;">
+                    <div>
+                        <strong>Baseline Stats:</strong><br>
+                        Mean: ${baselineSamples.length > 0 ? (baselineSamples.reduce((a, b) => a + b, 0) / baselineSamples.length).toFixed(4) : 'N/A'}<br>
+                        Median: ${baselineSamples.length > 0 ? baselineSamples.slice().sort((a, b) => a - b)[Math.floor(baselineSamples.length / 2)].toFixed(4) : 'N/A'}<br>
+                        Std Dev: ${baselineSamples.length > 0 ? Math.sqrt(baselineSamples.reduce((sum, x) => sum + Math.pow(x - baselineSamples.reduce((a, b) => a + b, 0) / baselineSamples.length, 2), 0) / baselineSamples.length).toFixed(4) : 'N/A'}
+                    </div>
+                    <div>
+                        <strong>Treatment Stats:</strong><br>
+                        Mean: ${treatmentSamples.length > 0 ? (treatmentSamples.reduce((a, b) => a + b, 0) / treatmentSamples.length).toFixed(4) : 'N/A'}<br>
+                        Median: ${treatmentSamples.length > 0 ? treatmentSamples.slice().sort((a, b) => a - b)[Math.floor(treatmentSamples.length / 2)].toFixed(4) : 'N/A'}<br>
+                        Std Dev: ${treatmentSamples.length > 0 ? Math.sqrt(treatmentSamples.reduce((sum, x) => sum + Math.pow(x - treatmentSamples.reduce((a, b) => a + b, 0) / treatmentSamples.length, 2), 0) / treatmentSamples.length).toFixed(4) : 'N/A'}
+                    </div>
+                </div>
+            `;
+            container.appendChild(stats);
         }
         
         function closeModal() {
