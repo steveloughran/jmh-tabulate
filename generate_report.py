@@ -15,6 +15,7 @@ from typing import Dict, List, Optional, Tuple
 import statistics
 from datetime import datetime
 import math
+import shutil
 
 
 @dataclass
@@ -382,12 +383,47 @@ def create_comparison_data(baseline_results: Dict[str, List[BenchmarkResult]],
     return comparison_data
 
 
-def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[str, str] = None, output_file: str = "benchmark_comparison_report.html"):
+def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[str, str] = None, output_file: str = "benchmark_comparison_report.html", basepath: str = ""):
     """Generate an interactive HTML report."""
     
     if not comparison_data:
         print("No comparison data available to generate report")
         return
+    
+    # Detect architecture from basepath and copy icon file
+    basepath_lower = basepath.lower()
+    arch_icon = None
+    arch_name = ''
+    
+    if any(arch in basepath_lower for arch in ['arm', 'aarch64']):
+        arch_icon = 'arm.png'
+        arch_name = 'ARM'
+    elif any(arch in basepath_lower for arch in ['intel', 'x86']):
+        arch_icon = 'intel.png'
+        arch_name = 'Intel'
+    
+    # Copy the architecture icon to the output directory if it exists
+    if arch_icon:
+        # Get the script directory (where the icon files are located)
+        script_dir = Path(__file__).parent
+        icon_source = script_dir / arch_icon
+        
+        # Get the output directory from the output file path
+        output_path = Path(output_file)
+        output_dir = output_path.parent
+        icon_dest = output_dir / arch_icon
+        
+        # Copy the icon file if it exists in the script directory
+        if icon_source.exists():
+            try:
+                shutil.copy2(icon_source, icon_dest)
+                print(f"Copied architecture icon: {icon_source} -> {icon_dest}")
+            except Exception as e:
+                print(f"Warning: Could not copy icon file {icon_source}: {e}")
+                arch_icon = None  # Disable icon display if copy failed
+        else:
+            print(f"Warning: Architecture icon not found: {icon_source}")
+            arch_icon = None  # Disable icon display if file doesn't exist
     
     # Remove common prefix and suffix from benchmark names
     def find_common_prefix_suffix(names):
@@ -852,7 +888,11 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
 </head>
 <body>
     <div class="container">
-        <h1>""" + report_title + """</h1>
+        <div style="text-align: center; margin-bottom: 30px;">
+            """ + (f'<img src="{arch_icon}" alt="{arch_name} Architecture" style="height: 20px; vertical-align: middle; margin-right: 15px;">' if arch_icon else '') + """
+            <h1 style="margin: 0; display: inline-block; vertical-align: middle;">""" + report_title + """</h1>
+            """ + (f'<img src="{arch_icon}" alt="{arch_name} Architecture" style="height: 20px; vertical-align: middle; margin-left: 15px;">' if arch_icon else '') + """
+        </div>
         <p style="text-align: center; color: #6c757d;">Generated on """ + datetime.now().strftime('%Y-%m-%d %H:%M:%S') + """</p>
         
         """ + (f'<div style="text-align: center; margin-bottom: 20px;"><a href="#" onclick="showExperimentDetails(); return false;" style="color: #007bff; text-decoration: none; font-weight: bold;">📋 Experiment Details</a></div>' if experiment_details else '') + """
@@ -916,8 +956,9 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
                     <th onclick="sortTable(2)" title="Treatment Score with Error">Treatment</th>
                     <th onclick="sortTable(3)" title="JMH Mode">Mode</th>
                     <th onclick="sortTable(4)" title="Measurement Unit">Unit</th>
-                    <th onclick="sortTable(5)" title="Performance Speedup Factor">Speedup</th>
-                    <th onclick="sortTable(6)" title="Statistical Significance">SS</th>
+                    <th onclick="sortTable(5)" title="Benchmark Parameters">Params</th>
+                    <th onclick="sortTable(6)" title="Performance Speedup Factor">Speedup</th>
+                    <th onclick="sortTable(7)" title="Statistical Significance">SS</th>
                 </tr>
             </thead>
             <tbody id="benchmarkTableBody">
@@ -934,6 +975,16 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
         else:
             significance_display = "Yes" if sig_data['is_significant'] else "No"
         
+        # Format parameters for display (values only, separated by commas)
+        params = data['baseline_details']['params']
+        if not params:
+            params_display = "—"
+        else:
+            params_display = ", ".join([str(v) for v in params.values()])
+            # Truncate if too long
+            if len(params_display) > 30:
+                params_display = params_display[:27] + "..."
+        
         html_content += f"""
                 <tr>
                     <td class="benchmark-name" title="{data['benchmark']}">{data['display_name']}</td>
@@ -941,6 +992,7 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
                     <td class="number">{data['treatment_score']:.4f} ± {data['treatment_error']:.4f}</td>
                     <td style="text-align: center;">{data['mode']}</td>
                     <td style="text-align: center;">{data['unit']}</td>
+                    <td style="text-align: center; font-size: 11px;" title="{", ".join([f"{k}={v}" for k, v in params.items()]) if params else "No parameters"}">{params_display}</td>
                     <td class="number {status_class}" style="text-align: center;">{data['speedup']:.2f}x</td>
                     <td style="text-align: center;">{significance_display}</td>
                 </tr>
@@ -1034,6 +1086,19 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
                     significanceDisplay = data.statistical_significance.is_significant ? 'Yes' : 'No';
                 }
                 
+                // Format parameters for display (values only, separated by commas)
+                const params = data.baseline_details.params || {};
+                let paramsDisplay = "—";
+                if (Object.keys(params).length > 0) {
+                    paramsDisplay = Object.values(params).join(', ');
+                    if (paramsDisplay.length > 30) {
+                        paramsDisplay = paramsDisplay.substring(0, 27) + "...";
+                    }
+                }
+                const paramsTitle = Object.keys(params).length > 0 ? 
+                    Object.entries(params).map(([k, v]) => `${k}=${v}`).join(', ') : 
+                    "No parameters";
+                
                 const row = document.createElement('tr');
                 row.onclick = () => showBenchmarkDetails(data);
                 row.innerHTML = `
@@ -1042,6 +1107,7 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
                     <td class="number">${data.treatment_score.toFixed(4)} ± ${data.treatment_error.toFixed(4)}</td>
                     <td style="text-align: center;">${data.mode}</td>
                     <td style="text-align: center;">${data.unit}</td>
+                    <td style="text-align: center; font-size: 11px;" title="${paramsTitle}">${paramsDisplay}</td>
                     <td class="number ${statusClass}" style="text-align: center;">${data.speedup.toFixed(2)}x</td>
                     <td style="text-align: center;">${significanceDisplay}</td>
                 `;
@@ -1144,13 +1210,28 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
                 let aVal, bVal;
                 
                 switch(columnIndex) {
-                    case 0: aVal = a.benchmark; bVal = b.benchmark; break;
+                    case 0: 
+                        // For benchmark name, include parameters in sort key for logical grouping
+                        const aParamsForSort = a.baseline_details.params || {};
+                        const bParamsForSort = b.baseline_details.params || {};
+                        const aParamStr = Object.keys(aParamsForSort).length > 0 ? Object.values(aParamsForSort).join(',') : "";
+                        const bParamStr = Object.keys(bParamsForSort).length > 0 ? Object.values(bParamsForSort).join(',') : "";
+                        aVal = a.benchmark + (aParamStr ? `_${aParamStr}` : "");
+                        bVal = b.benchmark + (bParamStr ? `_${bParamStr}` : "");
+                        break;
                     case 1: aVal = a.baseline_score; bVal = b.baseline_score; break;
                     case 2: aVal = a.treatment_score; bVal = b.treatment_score; break;
                     case 3: aVal = a.mode; bVal = b.mode; break;
                     case 4: aVal = a.unit; bVal = b.unit; break;
-                    case 5: aVal = a.speedup; bVal = b.speedup; break;
-                    case 6: aVal = a.statistical_significance.is_significant; bVal = b.statistical_significance.is_significant; break;
+                    case 5: 
+                        // For params, use string representation for sorting
+                        const aParams = a.baseline_details.params || {};
+                        const bParams = b.baseline_details.params || {};
+                        aVal = Object.keys(aParams).length > 0 ? Object.entries(aParams).map(([k, v]) => `${k}=${v}`).join(', ') : "";
+                        bVal = Object.keys(bParams).length > 0 ? Object.entries(bParams).map(([k, v]) => `${k}=${v}`).join(', ') : "";
+                        break;
+                    case 6: aVal = a.speedup; bVal = b.speedup; break;
+                    case 7: aVal = a.statistical_significance.is_significant; bVal = b.statistical_significance.is_significant; break;
                     default: return 0;
                 }
                 
@@ -1247,6 +1328,16 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
                 significanceText = data.statistical_significance.is_significant ? 'Yes' : 'No';
             }
             
+            // Helper function to format params for display
+            function formatParams(params) {
+                if (!params || Object.keys(params).length === 0) {
+                    return '<em>None</em>';
+                }
+                return Object.entries(params).map(([key, value]) => 
+                    `<span style="background-color: #e9ecef; padding: 2px 6px; border-radius: 3px; font-family: monospace; margin: 2px;">${key}=${value}</span>`
+                ).join(' ');
+            }
+            
             modalBody.innerHTML = `
                 <div class="comparison-section">
                     <h3>Performance Comparison</h3>
@@ -1274,6 +1365,107 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
                         <span style="margin-left: 10px;">(${data.statistical_significance.confidence_level})</span>
                     </div>
                 </div>
+                
+                <div class="detail-section" style="margin-bottom: 20px;">
+                    <h3>Benchmark Parameters</h3>
+                    <div class="detail-row">
+                        <div class="detail-label">Baseline Params:</div>
+                        <div class="detail-value">${formatParams(data.baseline_details.params)}</div>
+                    </div>
+                    <div class="detail-row">
+                        <div class="detail-label">Treatment Params:</div>
+                        <div class="detail-value">${formatParams(data.treatment_details.params)}</div>
+                    </div>
+                </div>
+                
+                <div class="detail-grid">
+                    <div class="detail-section">
+                        <h3>Baseline Details</h3>
+                        <div class="detail-row">
+                            <div class="detail-label">JDK:</div>
+                            <div class="detail-value">${data.baseline_details.jdk}</div>
+                        </div>
+                        <div class="detail-row">
+                            <div class="detail-label">VM:</div>
+                            <div class="detail-value">${data.baseline_details.vm_name}</div>
+                        </div>
+                        <div class="detail-row">
+                            <div class="detail-label">VM Version:</div>
+                            <div class="detail-value">${data.baseline_details.vm_version}</div>
+                        </div>
+                        <div class="detail-row">
+                            <div class="detail-label">Forks:</div>
+                            <div class="detail-value">${data.baseline_details.forks}</div>
+                        </div>
+                        <div class="detail-row">
+                            <div class="detail-label">Warmup:</div>
+                            <div class="detail-value">${data.baseline_details.warmup_iterations} × ${data.baseline_details.warmup_time}</div>
+                        </div>
+                        <div class="detail-row">
+                            <div class="detail-label">Measurement:</div>
+                            <div class="detail-value">${data.baseline_details.measurement_iterations} × ${data.baseline_details.measurement_time}</div>
+                        </div>
+                        ${data.baseline_details.jvm_args && data.baseline_details.jvm_args.length > 0 ? `
+                        <div class="detail-row">
+                            <div class="detail-label">JVM Args:</div>
+                            <div class="jvm-args">${data.baseline_details.jvm_args.join('\\n')}</div>
+                        </div>
+                        ` : ''}
+                    </div>
+                    
+                    <div class="detail-section">
+                        <h3>Treatment Details</h3>
+                        <div class="detail-row">
+                            <div class="detail-label">JDK:</div>
+                            <div class="detail-value">${data.treatment_details.jdk}</div>
+                        </div>
+                        <div class="detail-row">
+                            <div class="detail-label">VM:</div>
+                            <div class="detail-value">${data.treatment_details.vm_name}</div>
+                        </div>
+                        <div class="detail-row">
+                            <div class="detail-label">VM Version:</div>
+                            <div class="detail-value">${data.treatment_details.vm_version}</div>
+                        </div>
+                        <div class="detail-row">
+                            <div class="detail-label">Forks:</div>
+                            <div class="detail-value">${data.treatment_details.forks}</div>
+                        </div>
+                        <div class="detail-row">
+                            <div class="detail-label">Warmup:</div>
+                            <div class="detail-value">${data.treatment_details.warmup_iterations} × ${data.treatment_details.warmup_time}</div>
+                        </div>
+                        <div class="detail-row">
+                            <div class="detail-label">Measurement:</div>
+                            <div class="detail-value">${data.treatment_details.measurement_iterations} × ${data.treatment_details.measurement_time}</div>
+                        </div>
+                        ${data.treatment_details.jvm_args && data.treatment_details.jvm_args.length > 0 ? `
+                        <div class="detail-row">
+                            <div class="detail-label">JVM Args:</div>
+                            <div class="jvm-args">${data.treatment_details.jvm_args.join('\\n')}</div>
+                        </div>
+                        ` : ''}
+                    </div>
+                </div>
+                
+                ${Object.keys(data.baseline_details.secondary_metrics).length > 0 || Object.keys(data.treatment_details.secondary_metrics).length > 0 ? `
+                <div class="secondary-metrics">
+                    <h4>Secondary Metrics</h4>
+                    ${Object.keys(data.baseline_details.secondary_metrics).length > 0 ? `
+                        <strong>Baseline:</strong><br>
+                        ${Object.entries(data.baseline_details.secondary_metrics).map(([name, metric]) => 
+                            `${name}: ${metric.score?.toFixed(4) || 'N/A'} ± ${metric.scoreError?.toFixed(4) || 'N/A'} ${metric.scoreUnit || ''}`
+                        ).join('<br>')}
+                        <br><br>
+                    ` : ''}
+                    ${Object.keys(data.treatment_details.secondary_metrics).length > 0 ? `
+                        <strong>Treatment:</strong><br>
+                        ${Object.entries(data.treatment_details.secondary_metrics).map(([name, metric]) => 
+                            `${name}: ${metric.score?.toFixed(4) || 'N/A'} ± ${metric.scoreError?.toFixed(4) || 'N/A'} ${metric.scoreUnit || ''}`
+                        ).join('<br>')}
+                    ` : ''}
+                </div>
+                ` : ''}
             `;
             
             modal.style.display = 'block';
@@ -1791,7 +1983,7 @@ def main(basepath):
     
     # Generate HTML report
     print("Generating HTML report...")
-    generate_html_report(comparison_data, experiment_details, output_file=basepath + "/benchmark_comparison_report.html")
+    generate_html_report(comparison_data, experiment_details, output_file=basepath + "/benchmark_comparison_report.html", basepath=basepath)
     
     print("Done! Open 'benchmark_comparison_report.html' in your browser to view the report.")
 
