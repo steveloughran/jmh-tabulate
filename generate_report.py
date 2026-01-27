@@ -295,35 +295,181 @@ def calculate_performance_comparison(baseline: BenchmarkResult, treatment: Bench
     }
 
 
+def aggregate_benchmark_results(results: List[BenchmarkResult]) -> BenchmarkResult:
+    """Aggregate multiple benchmark results for the same benchmark+params combination."""
+    if len(results) == 1:
+        return results[0]
+    
+    # Collect scores and other metrics
+    scores = [r.score for r in results]
+    score_errors = [r.score_error for r in results]
+    
+    # Calculate aggregated score (mean)
+    aggregated_score = statistics.mean(scores)
+    
+    # Calculate aggregated standard error using pooled variance
+    # SE_pooled = sqrt(sum(SE_i^2 * n_i) / sum(n_i))
+    # Since we don't have raw sample counts, we'll use measurement_iterations * forks as weight
+    total_samples = 0
+    weighted_variance_sum = 0
+    
+    for result in results:
+        samples = result.measurement_iterations * result.forks
+        total_samples += samples
+        # Convert standard error back to variance: Var = SE^2 * n
+        variance = (result.score_error ** 2) * samples if result.score_error > 0 else 0
+        weighted_variance_sum += variance
+    
+    # Calculate pooled standard error
+    if total_samples > 0 and weighted_variance_sum > 0:
+        pooled_variance = weighted_variance_sum / total_samples
+        aggregated_score_error = math.sqrt(pooled_variance)
+    else:
+        # Fallback: simple average of standard errors
+        aggregated_score_error = statistics.mean(score_errors) if score_errors else 0.0
+    
+    # Sum measurement iterations and forks
+    total_measurement_iterations = sum(r.measurement_iterations for r in results)
+    total_forks = sum(r.forks for r in results)
+    total_warmup_iterations = sum(r.warmup_iterations for r in results)
+    
+    # Use the first result as template and update aggregated values
+    base_result = results[0]
+    
+    # Check for consistency in key properties
+    benchmark_names = set(r.benchmark for r in results)
+    modes = set(r.mode for r in results)
+    threads = set(r.threads for r in results)
+    units = set(r.score_unit for r in results)
+    
+    if len(benchmark_names) > 1 or len(modes) > 1 or len(threads) > 1 or len(units) > 1:
+        print(f"WARNING: Inconsistent properties found when aggregating results for {base_result.benchmark}")
+        print(f"  Benchmark names: {benchmark_names}")
+        print(f"  Modes: {modes}")
+        print(f"  Threads: {threads}")
+        print(f"  Units: {units}")
+    
+    # Create aggregated primary metric
+    aggregated_primary_metric = {
+        'score': aggregated_score,
+        'scoreError': aggregated_score_error,
+        'scoreUnit': base_result.score_unit,
+        'scoreConfidence': []  # We'll recalculate this if needed
+    }
+    
+    # For confidence intervals, we'll combine them if available
+    all_confidence_intervals = [r.score_confidence for r in results if r.score_confidence]
+    if all_confidence_intervals and len(all_confidence_intervals) == len(results):
+        # Calculate weighted average of confidence intervals
+        lower_bounds = [ci[0] for ci in all_confidence_intervals if len(ci) >= 2]
+        upper_bounds = [ci[1] for ci in all_confidence_intervals if len(ci) >= 2]
+        if lower_bounds and upper_bounds:
+            aggregated_primary_metric['scoreConfidence'] = [
+                statistics.mean(lower_bounds),
+                statistics.mean(upper_bounds)
+            ]
+    
+    # Aggregate secondary metrics (take average where possible)
+    aggregated_secondary_metrics = {}
+    all_secondary_keys = set()
+    for result in results:
+        all_secondary_keys.update(result.secondary_metrics.keys())
+    
+    for metric_name in all_secondary_keys:
+        metric_values = []
+        for result in results:
+            if metric_name in result.secondary_metrics:
+                metric = result.secondary_metrics[metric_name]
+                if isinstance(metric, dict) and 'score' in metric:
+                    metric_values.append(metric)
+        
+        if metric_values:
+            # Average the secondary metric scores
+            avg_score = statistics.mean([m['score'] for m in metric_values if 'score' in m])
+            avg_error = statistics.mean([m.get('scoreError', 0) for m in metric_values])
+            aggregated_secondary_metrics[metric_name] = {
+                'score': avg_score,
+                'scoreError': avg_error,
+                'scoreUnit': metric_values[0].get('scoreUnit', '')
+            }
+    
+    # Create the aggregated result
+    aggregated_result = BenchmarkResult(
+        benchmark=base_result.benchmark,
+        mode=base_result.mode,
+        threads=base_result.threads,
+        forks=total_forks,
+        jvm=base_result.jvm,
+        jvm_args=base_result.jvm_args,
+        jdk=base_result.jdk,
+        vm_name=base_result.vm_name,
+        vm_version=base_result.vm_version,
+        warmup_iterations=total_warmup_iterations,
+        warmup_time=base_result.warmup_time,
+        measurement_iterations=total_measurement_iterations,
+        measurement_time=base_result.measurement_time,
+        primary_metric=aggregated_primary_metric,
+        secondary_metrics=aggregated_secondary_metrics,
+        params=base_result.params
+    )
+    
+    print(f"Aggregated {len(results)} results for {base_result.benchmark} with params {base_result.params}")
+    print(f"  Original scores: {[f'{s:.4f}' for s in scores]}")
+    print(f"  Aggregated score: {aggregated_score:.4f} ± {aggregated_score_error:.4f}")
+    
+    return aggregated_result
+
+
 def create_comparison_data(baseline_results: Dict[str, List[BenchmarkResult]], 
                          treatment_results: Dict[str, List[BenchmarkResult]]) -> List[Dict]:
     """Create comparison data between baseline and treatment results."""
     comparison_data = []
     
-    # Create a mapping of benchmark name to results for easier lookup
+    # Create a mapping of benchmark name to lists of results for aggregation
     baseline_map = {}
     treatment_map = {}
     
+    # Collect all baseline results by key
     for file_name, results in baseline_results.items():
         for result in results:
             params = '&'.join(f'{k}={result.params[k]}' for k in sorted(result.params))
             key = f"{result.benchmark}_{result.mode}_{result.threads}_{params}"
-            print(key)
-            baseline_map[key] = result
+            
+            if key not in baseline_map:
+                baseline_map[key] = []
+            baseline_map[key].append(result)
     
+    # Collect all treatment results by key
     for file_name, results in treatment_results.items():
         for result in results:
             params = '&'.join(f'{k}={result.params[k]}' for k in sorted(result.params))
             key = f"{result.benchmark}_{result.mode}_{result.threads}_{params}"
-            print(key)
-            treatment_map[key] = result
+            
+            if key not in treatment_map:
+                treatment_map[key] = []
+            treatment_map[key].append(result)
+    
+    # Aggregate duplicate results
+    print("Aggregating baseline results...")
+    aggregated_baseline_map = {}
+    for key, results_list in baseline_map.items():
+        aggregated_baseline_map[key] = aggregate_benchmark_results(results_list)
+        print(f"Baseline {key}: {len(results_list)} result(s)")
+    
+    print("Aggregating treatment results...")
+    aggregated_treatment_map = {}
+    for key, results_list in treatment_map.items():
+        aggregated_treatment_map[key] = aggregate_benchmark_results(results_list)
+        print(f"Treatment {key}: {len(results_list)} result(s)")
     
     # Find common benchmarks
-    common_benchmarks = set(baseline_map.keys()) & set(treatment_map.keys())
+    common_benchmarks = set(aggregated_baseline_map.keys()) & set(aggregated_treatment_map.keys())
+    
+    print(f"Found {len(common_benchmarks)} common benchmark+params combinations")
     
     for benchmark_key in common_benchmarks:
-        baseline = baseline_map[benchmark_key]
-        treatment = treatment_map[benchmark_key]
+        baseline = aggregated_baseline_map[benchmark_key]
+        treatment = aggregated_treatment_map[benchmark_key]
         
         comparison = calculate_performance_comparison(baseline, treatment)
         
