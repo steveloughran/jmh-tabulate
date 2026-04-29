@@ -556,7 +556,7 @@ def create_comparison_data(baseline_results: Dict[str, List[BenchmarkResult]],
     return comparison_data
 
 
-def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[str, str] = None, output_file: str = "benchmark_comparison_report.html", basepath: str = ""):
+def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[str, str] = None, output_file: str = "benchmark_comparison_report.html", basepath: str = "", load_chartjs: bool = True):
     """Generate an interactive HTML report."""
     
     if not comparison_data:
@@ -685,11 +685,11 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>""" + report_title + """</title>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    """ + ('<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>' if load_chartjs else '<!-- Chart.js disabled via -nochart; using SVG fallback -->') + """
     <script>
         // Fallback chart implementation using SVG when Chart.js fails to load
         let chartJsLoaded = false;
-        
+
         // Check if Chart.js loaded successfully
         window.addEventListener('load', function() {
             chartJsLoaded = typeof Chart !== 'undefined';
@@ -2387,10 +2387,12 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
     print(f"Interactive HTML report generated: {output_file}")
 
 
-def main(basepath):
+def main(basepath, load_chartjs=True):
     """Main function to generate the benchmark comparison report."""
     print("JMH Benchmark Comparison Report Generator")
     print("=" * 50)
+    if not load_chartjs:
+        print("Chart.js loading disabled (-nochart); report will use SVG fallback")
     
     # Check if baseline and treatment directories exist
     baseline_dir = Path(basepath, "baseline")
@@ -2439,13 +2441,26 @@ def main(basepath):
     
     # Generate HTML report
     print("Generating HTML report...")
-    generate_html_report(comparison_data, experiment_details, output_file=basepath + "/benchmark_comparison_report.html", basepath=basepath)
+    generate_html_report(comparison_data, experiment_details, output_file=basepath + "/benchmark_comparison_report.html", basepath=basepath, load_chartjs=load_chartjs)
     
     print("Done! Open 'benchmark_comparison_report.html' in your browser to view the report.")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) <= 1 :
-        print("Usage: " + sys.argv[0] + " <basepath-for-results-dir>")
-    else: 
-        main(sys.argv[1])
+    args = sys.argv[1:]
+    load_chartjs = True
+    positional = []
+    for arg in args:
+        if arg == "-nochart":
+            load_chartjs = False
+        elif arg.startswith("-"):
+            print(f"Unknown option: {arg}")
+            print("Usage: " + sys.argv[0] + " [-nochart] <basepath-for-results-dir>")
+            sys.exit(1)
+        else:
+            positional.append(arg)
+
+    if len(positional) != 1:
+        print("Usage: " + sys.argv[0] + " [-nochart] <basepath-for-results-dir>")
+    else:
+        main(positional[0], load_chartjs=load_chartjs)
