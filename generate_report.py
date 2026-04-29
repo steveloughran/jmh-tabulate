@@ -685,7 +685,7 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>""" + report_title + """</title>
-    """ + ('<script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1"></script>' if load_chartjs else '<!-- Chart.js disabled via -nochart; using SVG fallback -->') + """
+    """ + ('<script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1" integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ" crossorigin="anonymous"></script>' if load_chartjs else '<!-- Chart.js disabled via -nochart; using SVG fallback -->') + """
     <script>
         // Fallback chart implementation using SVG when Chart.js fails to load
         let chartJsLoaded = false;

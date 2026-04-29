@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/usr/bin/env zsh
 # run_sandboxed.sh — run generate_report.py under macOS sandbox-exec.
 #
 # Restrictions:
@@ -11,7 +11,8 @@
 #   -v        print the sandbox profile before running (for debugging)
 #   -nochart  passed through to generate_report.py to skip the Chart.js CDN load
 
-set -euo pipefail
+set -eu
+setopt pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 VERBOSE=0
