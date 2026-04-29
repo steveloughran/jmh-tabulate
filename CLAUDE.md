@@ -36,3 +36,4 @@ Single-file generator (`generate_report.py`, ~2450 lines). The pipeline is linea
 - The `details` file format is custom: section headers are lines starting with `-`, with the trailing `:` optional. All following lines (including blank ones) belong to that section until the next `-` line. See `parse_details_file`.
 - `.gitignore` excludes `baseline/`, `treatment/`, and the generated HTML — these are user data, not source. Don't commit them.
 - `run_sandboxed.sh` rewrites `/tmp/jmh-sandbox.*.sb` on each run and resolves `EXPERIMENT_DIR` / `TMPDIR` through `realpath` because `sandbox-exec` does not follow symlinks.
+- NEVER COMMIT CHANGES

@@ -7,28 +7,25 @@
 #   - reads:   unrestricted (focus is on network + write safety)
 #   - exec:    /bin, /usr/bin, /usr/local/bin, /opt/homebrew, /System
 #
-# Usage: ./run_sandboxed.sh [-v] [-nochart] <experiment-directory> [extra-write-dir ...]
+# Usage: ./run_sandboxed.sh [-v] <experiment-directory> [extra-write-dir ...]
 #   -v        print the sandbox profile before running (for debugging)
-#   -nochart  passed through to generate_report.py to skip the Chart.js CDN load
 
 set -eu
 setopt pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 VERBOSE=0
-PASSTHROUGH_ARGS=()
 
 while [[ $# -gt 0 && "$1" == -* ]]; do
   case "$1" in
-    -v)        VERBOSE=1 ;;
-    -nochart)  PASSTHROUGH_ARGS+=("-nochart") ;;
-    *)  echo "Unknown option: $1" >&2; exit 1 ;;
+    -v)  VERBOSE=1 ;;
+    *)   echo "Unknown option: $1" >&2; exit 1 ;;
   esac
   shift
 done
 
 if [[ $# -lt 1 ]]; then
-  echo "Usage: $0 [-v] [-nochart] <experiment-directory> [extra-write-dir ...]" >&2
+  echo "Usage: $0 [-v] <experiment-directory> [extra-write-dir ...]" >&2
   exit 1
 fi
 
@@ -89,4 +86,4 @@ fi
 
 export PYTHONDONTWRITEBYTECODE=1
 sandbox-exec -f "$SANDBOX_PROFILE" \
-  "$PYTHON" "${SCRIPT_DIR}/generate_report.py" "${PASSTHROUGH_ARGS[@]}" "$EXPERIMENT_DIR"
+  "$PYTHON" "${SCRIPT_DIR}/generate_report.py" "$EXPERIMENT_DIR"

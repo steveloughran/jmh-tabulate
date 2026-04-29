@@ -1,3 +1,5 @@
 benchmark_comparison_report.html
 baseline/
 treatment/
+__pycache__/
+

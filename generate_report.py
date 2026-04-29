@@ -556,7 +556,7 @@ def create_comparison_data(baseline_results: Dict[str, List[BenchmarkResult]],
     return comparison_data
 
 
-def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[str, str] = None, output_file: str = "benchmark_comparison_report.html", basepath: str = "", load_chartjs: bool = True):
+def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[str, str] = None, output_file: str = "benchmark_comparison_report.html", basepath: str = ""):
     """Generate an interactive HTML report."""
     
     if not comparison_data:
@@ -685,19 +685,7 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>""" + report_title + """</title>
-    """ + ('<script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1" integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ" crossorigin="anonymous"></script>' if load_chartjs else '<!-- Chart.js disabled via -nochart; using SVG fallback -->') + """
-    <script>
-        // Fallback chart implementation using SVG when Chart.js fails to load
-        let chartJsLoaded = false;
-
-        // Check if Chart.js loaded successfully
-        window.addEventListener('load', function() {
-            chartJsLoaded = typeof Chart !== 'undefined';
-            if (!chartJsLoaded) {
-                console.log('Chart.js not available, using fallback SVG chart');
-            }
-        });
-    </script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1" integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ" crossorigin="anonymous"></script>
     <style>
         body {
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
@@ -1933,21 +1921,7 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
         
         function showBarChart() {
             const modal = document.getElementById('chartModal');
-            
-            // Check if Chart.js is available
-            if (typeof Chart !== 'undefined') {
-                // Use Chart.js implementation
-                showChartJsBarChart();
-            } else {
-                // Use fallback SVG implementation
-                showSvgBarChart();
-            }
-            
             modal.style.display = 'block';
-        }
-        
-        // --------- PATCHED VERSION: proper plugin registration + EPS guards ---------
-        function showChartJsBarChart() {
             const canvas = document.getElementById('benchmarkChart');
             const ctx = canvas.getContext('2d');
             
@@ -2129,220 +2103,6 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
             });
         }
         
-        function showSvgBarChart() {
-            const chartContainer = document.querySelector('#chartModal .modal-content > div');
-            
-            // Clear existing content
-            chartContainer.innerHTML = '<h3 style="text-align: center; margin-bottom: 20px;">Benchmark Performance Speedup (with Confidence Intervals)</h3>';
-            
-            // Calculate chart dimensions
-            const width = 800;
-            const height = 400;
-            const margin = { top: 20, right: 30, bottom: 80, left: 60 };
-            const chartWidth = width - margin.left - margin.right;
-            const chartHeight = height - margin.top - margin.bottom;
-            
-            // Prepare data
-            const data = filteredData.map((d, index) => {
-                const baselineConf = d.baseline_details.score_confidence || [];
-                const treatmentConf = d.treatment_details.score_confidence || [];
-                
-                let errorBar = { minus: 0, plus: 0 };
-                
-                if (baselineConf.length === 2 && treatmentConf.length === 2) {
-                    const EPS = 1e-12;
-                    const bLo = Math.max(baselineConf[0], EPS);
-                    const bHi = Math.max(baselineConf[1], EPS);
-                    const tLo = Math.max(treatmentConf[0], EPS);
-                    const tHi = Math.max(treatmentConf[1], EPS);
-                    
-                    let minSpeedup, maxSpeedup;
-                    if (d.higher_is_better) {
-                        minSpeedup = tLo / bHi;
-                        maxSpeedup = tHi / bLo;
-                    } else {
-                        minSpeedup = bLo / tHi;
-                        maxSpeedup = bHi / tLo;
-                    }
-                    
-                    errorBar = {
-                        minus: Math.max(0, d.speedup - minSpeedup),
-                        plus: Math.max(0, maxSpeedup - d.speedup)
-                    };
-                }
-                
-                return {
-                    label: d.display_name || d.benchmark,
-                    speedup: d.speedup,
-                    color: d.status === 'improved' ? '#0066cc' : d.status === 'regressed' ? '#ff6600' : '#6c757d',
-                    errorBar: errorBar,
-                    data: d
-                };
-            });
-            
-            // Calculate scales
-            const maxSpeedup = Math.max(...data.map(d => d.speedup + d.errorBar.plus));
-            const minSpeedup = Math.min(0, ...data.map(d => d.speedup - d.errorBar.minus));
-            const yScale = (height - margin.top - margin.bottom) / (maxSpeedup - minSpeedup);
-            const barWidth = (width - margin.left - margin.right) / data.length * 0.8;
-            const barSpacing = (width - margin.left - margin.right) / data.length;
-            
-            // Create SVG
-            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-            svg.setAttribute('width', width);
-            svg.setAttribute('height', height);
-            svg.style.border = '1px solid #ddd';
-            svg.style.backgroundColor = 'white';
-            
-            // Draw Y-axis
-            const yAxis = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-            yAxis.setAttribute('x1', margin.left);
-            yAxis.setAttribute('y1', margin.top);
-            yAxis.setAttribute('x2', margin.left);
-            yAxis.setAttribute('y2', height - margin.bottom);
-            yAxis.setAttribute('stroke', '#333');
-            yAxis.setAttribute('stroke-width', '1');
-            svg.appendChild(yAxis);
-            
-            // Draw X-axis
-            const xAxis = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-            xAxis.setAttribute('x1', margin.left);
-            xAxis.setAttribute('y1', height - margin.bottom);
-            xAxis.setAttribute('x2', width - margin.right);
-            xAxis.setAttribute('y2', height - margin.bottom);
-            xAxis.setAttribute('stroke', '#333');
-            xAxis.setAttribute('stroke-width', '1');
-            svg.appendChild(xAxis);
-            
-            // Draw Y-axis labels and grid lines
-            const yTicks = 5;
-            for (let i = 0; i <= yTicks; i++) {
-                const value = minSpeedup + (maxSpeedup - minSpeedup) * i / yTicks;
-                const y = height - margin.bottom - (value - minSpeedup) * yScale;
-                
-                // Grid line
-                const gridLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-                gridLine.setAttribute('x1', margin.left);
-                gridLine.setAttribute('y1', y);
-                gridLine.setAttribute('x2', width - margin.right);
-                gridLine.setAttribute('y2', y);
-                gridLine.setAttribute('stroke', '#eee');
-                gridLine.setAttribute('stroke-width', '1');
-                svg.appendChild(gridLine);
-                
-                // Label
-                const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-                label.setAttribute('x', margin.left - 10);
-                label.setAttribute('y', y + 4);
-                label.setAttribute('text-anchor', 'end');
-                label.setAttribute('font-size', '12');
-                label.setAttribute('fill', '#666');
-                label.textContent = value.toFixed(1) + 'x';
-                svg.appendChild(label);
-            }
-            
-            // Draw bars and error bars
-            data.forEach((d, index) => {
-                const chartHeight = height - margin.top - margin.bottom;
-                const x = margin.left + index * barSpacing + (barSpacing - barWidth) / 2;
-                const barHeight = (d.speedup - minSpeedup) * yScale;
-                const y = height - margin.bottom - barHeight;
-                
-                // Draw bar
-                const bar = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-                bar.setAttribute('x', x);
-                bar.setAttribute('y', y);
-                bar.setAttribute('width', barWidth);
-                bar.setAttribute('height', barHeight);
-                bar.setAttribute('fill', d.color);
-                bar.setAttribute('stroke', d.color);
-                bar.setAttribute('stroke-width', '1');
-                svg.appendChild(bar);
-                
-                // Draw error bars if available
-                if (d.errorBar.minus > 0 || d.errorBar.plus > 0) {
-                    const centerX = x + barWidth / 2;
-                    const minY = height - margin.bottom - (d.speedup - d.errorBar.minus - minSpeedup) * yScale;
-                    const maxY = height - margin.bottom - (d.speedup + d.errorBar.plus - minSpeedup) * yScale;
-                    const centerY = height - margin.bottom - (d.speedup - minSpeedup) * yScale;
-                    
-                    // Vertical line
-                    const errorLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-                    errorLine.setAttribute('x1', centerX);
-                    errorLine.setAttribute('y1', minY);
-                    errorLine.setAttribute('x2', centerX);
-                    errorLine.setAttribute('y2', maxY);
-                    errorLine.setAttribute('stroke', '#000');
-                    errorLine.setAttribute('stroke-width', '2');
-                    svg.appendChild(errorLine);
-                    
-                    // Top cap
-                    const topCap = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-                    topCap.setAttribute('x1', centerX - 8);
-                    topCap.setAttribute('y1', maxY);
-                    topCap.setAttribute('x2', centerX + 8);
-                    topCap.setAttribute('y2', maxY);
-                    topCap.setAttribute('stroke', '#000');
-                    topCap.setAttribute('stroke-width', '2');
-                    svg.appendChild(topCap);
-                    
-                    // Bottom cap
-                    const bottomCap = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-                    bottomCap.setAttribute('x1', centerX - 8);
-                    bottomCap.setAttribute('y1', minY);
-                    bottomCap.setAttribute('x2', centerX + 8);
-                    bottomCap.setAttribute('y2', minY);
-                    bottomCap.setAttribute('stroke', '#000');
-                    bottomCap.setAttribute('stroke-width', '2');
-                    svg.appendChild(bottomCap);
-                    
-                    // Center point
-                    const centerPoint = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-                    centerPoint.setAttribute('cx', centerX);
-                    centerPoint.setAttribute('cy', centerY);
-                    centerPoint.setAttribute('r', '3');
-                    centerPoint.setAttribute('fill', '#000');
-                    svg.appendChild(centerPoint);
-                }
-                
-                // X-axis label
-                const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-                label.setAttribute('x', x + barWidth / 2);
-                label.setAttribute('y', height - margin.bottom + 15);
-                label.setAttribute('text-anchor', 'middle');
-                label.setAttribute('font-size', '10');
-                label.setAttribute('fill', '#666');
-                label.textContent = d.label.length > 15 ? d.label.substring(0, 12) + '...' : d.label;
-                svg.appendChild(label);
-            });
-            
-            // Add Y-axis title
-            const yTitle = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-            yTitle.setAttribute('x', 20);
-            yTitle.setAttribute('y', height / 2);
-            yTitle.setAttribute('text-anchor', 'middle');
-            yTitle.setAttribute('font-size', '12');
-            yTitle.setAttribute('fill', '#333');
-            yTitle.setAttribute('transform', `rotate(-90, 20, ${height / 2})`);
-            yTitle.textContent = 'Speedup Factor (x)';
-            svg.appendChild(yTitle);
-            
-            chartContainer.appendChild(svg);
-            
-            // Add legend
-            const legend = document.createElement('div');
-            legend.style.textAlign = 'center';
-            legend.style.marginTop = '10px';
-            legend.style.fontSize = '12px';
-            legend.innerHTML = `
-                <span style="color: #0066cc;">■ Improved</span> &nbsp;&nbsp;
-                <span style="color: #ff6600;">■ Regressed</span> &nbsp;&nbsp;
-                <span style="color: #6c757d;">■ Unchanged</span> &nbsp;&nbsp;
-                <span style="color: #000;">| Error bars show confidence intervals</span>
-            `;
-            chartContainer.appendChild(legend);
-        }
-        
         function closeChartModal() {
             document.getElementById('chartModal').style.display = 'none';
         }
@@ -2384,15 +2144,13 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
     with open(output_file, 'w', encoding='utf-8') as f:
         f.write(html_content)
     
-    print(f"Interactive HTML report generated: {output_file}")
+    print(f"Interactive HTML report generated: file://{output_file}")
 
 
-def main(basepath, load_chartjs=True):
+def main(basepath):
     """Main function to generate the benchmark comparison report."""
     print("JMH Benchmark Comparison Report Generator")
     print("=" * 50)
-    if not load_chartjs:
-        print("Chart.js loading disabled (-nochart); report will use SVG fallback")
     
     # Check if baseline and treatment directories exist
     baseline_dir = Path(basepath, "baseline")
@@ -2441,26 +2199,14 @@ def main(basepath, load_chartjs=True):
     
     # Generate HTML report
     print("Generating HTML report...")
-    generate_html_report(comparison_data, experiment_details, output_file=basepath + "/benchmark_comparison_report.html", basepath=basepath, load_chartjs=load_chartjs)
+    generate_html_report(comparison_data, experiment_details, output_file=basepath + "/benchmark_comparison_report.html", basepath=basepath)
     
     print("Done! Open 'benchmark_comparison_report.html' in your browser to view the report.")
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    load_chartjs = True
-    positional = []
-    for arg in args:
-        if arg == "-nochart":
-            load_chartjs = False
-        elif arg.startswith("-"):
-            print(f"Unknown option: {arg}")
-            print("Usage: " + sys.argv[0] + " [-nochart] <basepath-for-results-dir>")
-            sys.exit(1)
-        else:
-            positional.append(arg)
-
-    if len(positional) != 1:
-        print("Usage: " + sys.argv[0] + " [-nochart] <basepath-for-results-dir>")
-    else:
-        main(positional[0], load_chartjs=load_chartjs)
+    if len(args) != 1 or args[0].startswith("-"):
+        print("Usage: " + sys.argv[0] + " <basepath-for-results-dir>")
+        sys.exit(1)
+    main(args[0])
