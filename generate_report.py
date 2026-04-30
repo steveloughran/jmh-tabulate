@@ -2144,7 +2144,7 @@ def generate_html_report(comparison_data: List[Dict], experiment_details: Dict[s
     with open(output_file, 'w', encoding='utf-8') as f:
         f.write(html_content)
     
-    print(f"Interactive HTML report generated: file://{output_file}")
+    print(f"Interactive HTML report generated: file://{os.path.realpath(output_file)}")
 
 
 def main(basepath):
